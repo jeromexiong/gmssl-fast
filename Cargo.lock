@@ -358,7 +358,7 @@ dependencies = [
 [[package]]
 name = "sm-core"
 version = "0.1.0"
-source = "git+https://github.com/jeromexiong/sm-crypto-x?branch=feat%2Funified-rust-core#703814d92864b800ca65f7e4654c328a0680a197"
+source = "git+https://github.com/jeromexiong/sm-crypto-x?branch=main#8d8b86992c3d4b966d0889b545f3e12a184a18d0"
 dependencies = [
  "getrandom",
  "sm2",

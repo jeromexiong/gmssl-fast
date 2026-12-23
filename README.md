@@ -108,8 +108,8 @@ SM2 的密钥只解析一次并缓存（`Sm2KeyHandle`）。bench 脚本在装�
 ## 维护者信息
 
 **核心依赖**：算法实现来自纯 Rust crate `sm-core`
-（`sm-core = { git = "https://github.com/jeromexiong/sm-crypto-x", package = "sm-core", branch = "feat/unified-rust-core" }`），
-具体 commit 由 `Cargo.lock` 锁定。待 `sm-crypto-x` 分支合入 `main` 后可改为 `branch = "main"` 并重新锁定。
+（`sm-core = { git = "https://github.com/jeromexiong/sm-crypto-x", package = "sm-core", branch = "main" }`），
+具体 commit 由 `Cargo.lock` 锁定（`sm-crypto-x` 的 `main` 分支现已包含 `sm-core`）。
 升级：`cargo update -p sm-core --git https://github.com/jeromexiong/sm-crypto-x`。
 
 **发布**：推 `v*` 标签即触发 8 平台构建 + 上传（`workflow_dispatch` 只构建、不发）。
