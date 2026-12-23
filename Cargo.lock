@@ -358,7 +358,7 @@ dependencies = [
 [[package]]
 name = "sm-core"
 version = "0.1.0"
-source = "git+https://github.com/jeromexiong/sm-crypto-x?branch=main#8d8b86992c3d4b966d0889b545f3e12a184a18d0"
+source = "git+https://github.com/jeromexiong/sm-crypto-x?branch=main#262a9e5dedf415e8977f1033b74e588e2b137733"
 dependencies = [
  "getrandom",
  "sm2",
