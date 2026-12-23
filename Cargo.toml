@@ -26,6 +26,7 @@ gmssl-rs = { git = "https://github.com/jeromexiong/gmssl-rs-patched", rev = "e05
 
 [dependencies]
 gmssl-rs = "0.1.1"
+sm-core = { git = "https://github.com/jeromexiong/sm-crypto-x", package = "sm-core", branch = "feat/unified-rust-core" }
 # 注意：extension-module 只在打 wheel 时启用（见 pyproject.toml 的 [tool.maturin]），
 # 否则 `cargo test` 会因缺 libpython 符号而链接失败。
 pyo3 = { version = "0.29", features = ["abi3-py38"] }
