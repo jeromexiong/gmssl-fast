@@ -1,9 +1,9 @@
-"""gmssl-fast：基于 GmSSL 的国密算法扩展（SM2/SM3/SM4）。
+"""gmssl-fast：基于纯 Rust 核心 `sm-core` 的国密算法扩展（SM2/SM3/SM4）。
 
 对外**只使用裸格式**（SM2 密文裸 C1C3C2、签名裸 r‖s），与 sm-crypto / gm_crypto
-等前端库以及既有存量数据保持一致。DER 编码只是调用 GmSSL 时的内部细节，不出现在 API 上。
+等前端库以及既有存量数据保持一致。DER 编码只是核心内部的格式细节，不出现在 API 上。
 
-安装即可用，不需要系统预装 GmSSL：
+安装即可用，无需系统依赖：
 
     pip install gmssl-fast
 """
@@ -117,9 +117,8 @@ class SM4:
 class SM4GCM:
     """SM4-GCM 认证加密（**只有一次性 API**）。
 
-    - ``nonce`` 强制 12 字节、``tag`` 强制 16 字节——GmSSL 本身不校验这两个长度，
-      必须由库层拦住（详见设计文档 §2）
-    - 加密 N 字节需要约 N 字节额外内存（上游未暴露流式接口）
+    - ``nonce`` 强制 12 字节、``tag`` 强制 16 字节，由绑定层与核心校验
+    - 加密 N 字节需要约 N 字节额外内存（未暴露流式接口）
     """
 
     def __init__(self, key: bytes, nonce: bytes) -> None:
@@ -158,18 +157,16 @@ class SM2:
     - 密文 = 裸 C1C3C2 = ``x(32)‖y(32)‖C3(32)‖C2(n)``，长度 ``96 + n``
     - 签名 = 裸 r‖s，64 字节
 
-    与 ``sm-crypto`` / ``gm_crypto`` 以及既有存量数据一致（DER 只是库内部调 GmSSL 的实现细节）。
+    与 ``sm-crypto`` / ``gm_crypto`` 以及既有存量数据一致。
 
     公钥接受 128（``X‖Y``）与 130（``04‖X‖Y``）字符两种输入。
 
-    ⚠️ **只给私钥也能解密/签名**：GmSSL 的 PKCS#8 解析要求公钥字段存在（实测缺字段会
-    ``DER decoding failed``），库会在未给公钥时用 GmSSL 的 ``sm2_point_mul_generator``
-    自行派生 ``d·G``（一次 EC 乘法，句柄缓存后只算一次）。显式给出公钥可省掉这次派生，
-    且 GmSSL 会校验它与标量是否匹配——**传错会直接报错，不会静默算错**。
+    ⚠️ **只给私钥也能解密/签名**：只给私钥时由 ``sm-core`` 派生公钥；显式给出公钥会校验
+    与私钥匹配——**传错会直接报错，不会静默算错**，并省去一次派生。
 
-    ⚠️ 加密明文上限 **255 字节**：GmSSL 的 ``SM2_CIPHERTEXT`` 用固定缓冲
-    （``uint8_t ciphertext[255]``）。这是 **GmSSL API 的限制，不是裸 C1C3C2 格式的限制**
-    （纯 Python 实现如 pysmx 不受此限）；需要加密长数据请用 SM4。
+    ⚠️ 加密明文上限 **255 字节**：绑定层为兼容既有行为保留 255 字节明文上限（超限抛
+    ``GmsslValueError``）；``sm-core`` 本身不限制明文长度。需要加密长数据请用 ``SM4GCM``
+    或信封模式。
     """
 
     def __init__(
@@ -195,8 +192,8 @@ class SM2:
     def _key(self) -> _core.Sm2KeyHandle:
         """密钥句柄（懒建后缓存）。
 
-        GmSSL 解析 PKCS#8 时会校验 `[1]` 公钥字段与标量是否匹配（一次额外的 EC 乘法），
-        因此每次调用都重建密钥会让签名吞吐腰斩（实测 1395 vs ~2500 ops/s）。
+        密钥句柄只构建一次并缓存，避免重复解析/校验（注：若显式给出公钥，核心会校验其与
+        私钥匹配，这是一次额外的 EC 乘法）。
         """
         if self._handle is None:
             self._handle = _core.Sm2KeyHandle(self._private_key, self._public_key)
@@ -230,7 +227,7 @@ class SM2:
         return self._key().decrypt(ciphertext)
 
     def sign(self, data: bytes) -> bytes:
-        """签名，返回裸 r‖s（64 字节）；签名者标识用 GmSSL 默认值。"""
+        """签名，返回裸 r‖s（64 字节）；签名者标识用默认值。"""
         if self._private_key is None:
             raise ValueError("SM2 签名需要私钥")
         return self._key().sign(data)
