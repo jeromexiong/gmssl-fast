@@ -191,6 +191,7 @@ jobs:
     environment: pypi
     permissions:
       id-token: write # Trusted Publishing（OIDC）：不需要任何 secret
+      contents: write # 创建 GitHub Release 需要写权限
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -214,3 +215,79 @@ jobs:
         #   项目 gmssl-fast / 仓库 jeromexiong/gmssl-fast / workflow build.yml / environment pypi
         # 不写 repository-url ⇒ 发正式 PyPI（TestPyPI 已于 0.1.0 验证通过）。
         # 要临时改发 TestPyPI，加一行 `repository-url: https://test.pypi.org/legacy/` 即可。
+
+  # ------------------------------------------------------------ GitHub Release（tag 触发）
+  # 与 PyPI 发布并行：把 8 个 wheel + sdist 作为 Release 附件，正文取 CHANGELOG.md 对应版本条目。
+  release:
+    name: GitHub Release
+    needs: wheels
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in
+            v*) VERSION="${TAG#v}" ;;
+            *)
+              echo "::error::tag 必须以 v 开头，实际为 $TAG"
+              exit 1
+              ;;
+          esac
+          PKG_VERSION="$(grep -m1 '^version = ' pyproject.toml | sed -E 's/^version = "(.*)"/\1/')"
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::tag 版本 $VERSION 与 pyproject.toml 的 $PKG_VERSION 不一致"
+            exit 1
+          fi
+          {
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
+          case "$TAG" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Extract changelog
+        run: |
+          awk -v ver="${{ steps.meta.outputs.version }}" '
+            /^##[[:space:]]/ {
+              if (found) exit
+              hdr = $0
+              sub(/^##[[:space:]]+/, "", hdr)
+              sub(/[^0-9A-Za-z._-].*$/, "", hdr)
+              if (hdr == ver) found = 1
+              next
+            }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md 中未找到版本 ${{ steps.meta.outputs.version }} 的条目"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: release-notes.md
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          files: |
+            dist/*.whl
+            dist/*.tar.gz

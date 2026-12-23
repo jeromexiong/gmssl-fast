@@ -6,6 +6,7 @@ build-backend = "maturin"
 name = "gmssl-fast"
 version = "0.2.0"
 description = "纯 Rust 实现的国密算法（SM2/SM3/SM4/SM4-GCM）Python 扩展，安装即用、零系统依赖"
+readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "Apache-2.0" }
 classifiers = [

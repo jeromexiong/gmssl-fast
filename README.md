@@ -120,6 +120,11 @@ workflow `build.yml` / environment `pypi`（pypi.org 与 test.pypi.org 各配一
 缺了它那些平台直接装不上。当前发布目标是正式 PyPI；要临时改发 TestPyPI，
 在 publish 步加一行 `repository-url: https://test.pypi.org/legacy/` 即可。
 
+同一 tag 还会自动创建 **GitHub Release**（`release` job，与 PyPI 发布并行）：正文取
+`CHANGELOG.md` 中该版本条目，附件是本次构建的 8 个 wheel + sdist（`softprops/action-gh-release`）。
+发版前在 `CHANGELOG.md` 顶部补好对应版本条目，并把 `pyproject.toml` / `Cargo.toml` 的
+`version` 与 tag 对齐（`release` job 会校验，不一致直接失败）。
+
 **开发**：
 
 ```bash
