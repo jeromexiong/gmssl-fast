@@ -191,7 +191,6 @@ jobs:
     environment: pypi
     permissions:
       id-token: write # Trusted Publishing（OIDC）：不需要任何 secret
-      contents: write # 创建 GitHub Release 需要写权限
     steps:
       - uses: actions/download-artifact@v4
         with:
