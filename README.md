@@ -1,7 +1,7 @@
 # gmssl-fast
 
-基于 [GmSSL](https://github.com/guanzhi/GmSSL) 的国密算法（SM2 / SM3 / SM4）Python 扩展：
-**静态链接、零系统依赖、`pip install` 即用** —— 安装不需要 Rust / GCC / CMake，也不需要预装 GmSSL。
+基于纯 Rust 核心 [`sm-core`](https://github.com/jeromexiong/sm-crypto-x)（RustCrypto SM2/SM3/SM4 + SM4-GCM）的国密算法（SM2 / SM3 / SM4）Python 扩展：
+**静态编译进 wheel、零系统依赖、`pip install` 即用** —— 安装不需要预装任何系统库或编译器。
 
 - **只暴露裸格式**：SM2 密文 = 裸 C1C3C2，签名 = 裸 `r‖s`（64 字节）。曲线参数、ZA 拼装、
   摘要推导、格式转换、PKCS7 填充、IV 拼接全部在库里，业务代码只需 `import gmssl_fast`。
@@ -22,8 +22,8 @@ CI 产出 **8 个 wheel**，全部原生构建，且每个轮子都经过「装�
 | macOS | arm64、x86_64 |
 | Windows | x64、arm64 |
 
-其他平台走源码安装：`pip install gmssl-fast` 会从 sdist 用 Rust + CMake 现场构建
-（要求 CMake ≥ 3.6）。实测标签：glibc 轮子是 **`manylinux_2_17`（manylinux2014）**，
+其他平台走源码安装：`pip install gmssl-fast` 会从 sdist 用 Rust 工具链现场构建。
+实测标签：glibc 轮子是 **`manylinux_2_17`（manylinux2014）**，
 即 CentOS 7 及以上都能直接用；musl 轮子是 **`musllinux_1_2`**（Alpine 3.12+）。
 
 ## 快速开始
@@ -62,18 +62,12 @@ sm2.verify(b"message", signature)                # True
 
 ## 已知行为（务必读）
 
-1. **SM2 加密明文上限 255 字节**：这是 **GmSSL API 的限制**（`SM2_CIPHERTEXT` 用固定缓冲
-   `uint8_t ciphertext[255]`），**不是裸 C1C3C2 格式的限制**。长数据请用 SM4，或先用 SM2
-   加密一个对称密钥（信封模式）。
+1. **SM2 明文上限 255 字节**：`gmssl-fast` 绑定层为兼容既有行为保留 255 字节上限（超限抛
+   `GmsslValueError`，消息含 255 字节）；`sm-core` 本身不限制明文长度。长数据请用 `SM4GCM`
+   或信封模式。
 2. **CBC 不提供完整性保护**：错 IV / 错密钥不会报错，只会解出垃圾明文。需要完整性请用
    `SM4GCM`（失败时抛 `GmsslAuthError`）。
-3. **校验失败会往 stderr 打印调试信息**：GmSSL 的 `DEBUG` 宏硬编码为 1，库里无法关闭
-   （上游行为）。stdout 不受影响，但捕获 stderr 时需注意。
-4. **Windows 轮子用 `/FORCE:UNRESOLVED` 链接**：上游 `gmssl-rs` 0.1.1 声明了两个 GmSSL
-   3.2.0 才有的符号，而它依赖的 `gmssl-rs-sys` 构建的是 3.1.1（详见 `build.rs`）。代价是
-   「真缺符号」改为运行期才崩，因此每个轮子都在 CI 上做安装 + 全量测试兜底。
-5. **源码构建需要 CMake ≥ 3.6**（wheel 不需要）。GmSSL 3.1.1 的
-   `cmake_minimum_required(VERSION 3.6)` 在 CMake 4.x 下同样合法（已在 CMake 4.4.3 实测）。
+3. **源码构建需要 Rust 工具链**（wheel 不需要）。
 
 ## 从其他实现迁移
 
@@ -90,33 +84,33 @@ Sm4Cipher = compat.Sm4Cipher
 之后 `Sm2Cipher.encrypt/decrypt/sign/verify`、`Sm3Cipher.hash/hash_password/verify_password`、
 `Sm4Cipher.get_config_key/generate_key/encrypt/decrypt` 的调用方式与原实现一致。
 
-> `Sm2Cipher.decrypt(private_key, ciphertext)` 的旧签名不带公钥，而 GmSSL 解析 PKCS#8
-> **必须**同时提供公钥，因此需要先用 `compat.configure(sm2_public_key=...)` 注入。
-> 该调用是**可选**的：不注入时库会用私钥自行派生公钥，注入只是省掉一次 EC 乘法。
+> `Sm2Cipher.decrypt(private_key, ciphertext)` 的旧签名不带公钥：未 `configure` 公钥时由
+> `sm-core` 派生公钥；注入公钥会校验公钥与私钥匹配，并省去一次派生。
 
 ## 性能
 
-口径：release 构建、GmSSL 3.1.1（**未启用任何硬件加速**，上游默认全关）、一次性大缓冲、
-每项取多次最快值。测试机为 **x86_64**（Apple Silicon 上的 Rosetta，CPython 3.9.6）。
+口径：release 构建、一次性大缓冲、每项取多次最快值（`--repeat` 默认 3）；
+SM3 / SM4 测吞吐（MiB/s），SM2 测短消息签名 / 验签（ops/s）。测试机为 **Apple M1 Pro
+（arm64）**，**CPython 3.14.7**，macOS。复现命令：`python benches/bench.py`
+（默认 64 MiB 缓冲 / 2000 次 SM2 / 100 次对照）。
 
 | 操作 | 吞吐 |
 |---|---|
-| SM3 | 158.8 MiB/s |
-| SM4-CBC | 93.6 MiB/s |
-| SM4-GCM | 39.6 MiB/s |
-| SM2 签名 / 验签 | 2528 / 1588 ops/s |
+| SM3 | 317.9 MiB/s |
+| SM4-CBC | 54.7 MiB/s |
+| SM4-GCM | 38.2 MiB/s |
+| SM2 签名 / 验签 | 5343 / 3097 ops/s |
 
-SM2 的密钥只解析一次并缓存（`Sm2KeyHandle`），因此已追平 C 层基线。
-arm64 数字尚未实测。复现：`python benches/bench.py`；**任何对外引用的性能数字都必须来自它**。
+SM2 的密钥只解析一次并缓存（`Sm2KeyHandle`）。bench 脚本在装有 `snowland-smx` / `gmssl`
+时还会输出纯 Python 对照（本机实测 SM3 约 824×、SM4-CBC 约 53×、SM2 签名/验签约 13×/15×）。
+**任何对外引用的性能数字都必须来自 `python benches/bench.py`。**
 
 ## 维护者信息
 
-**上游补丁**：`Cargo.toml` 用 `[patch.crates-io]` 钉住一份回移了 Windows 修复的 `gmssl-rs`
-副本（<https://github.com/jeromexiong/gmssl-rs-patched>）——上游 `main` 已修好但**未发版**，
-crates.io 上仍是修复前的版本，Windows 下编不过。该副本保持 **GmSSL 3.1.1**、源码随 crate
-分发（构建不下载 GmSSL、不需要 submodule），只有 `build.rs` / `pem_helpers.rs` 两个文件与
-crates.io 字节不同。上游一发新版就能撤掉：删掉 `[patch.crates-io]` 段，再
-`cargo update -p gmssl-rs -p gmssl-rs-sys`。
+**核心依赖**：算法实现来自纯 Rust crate `sm-core`
+（`sm-core = { git = "https://github.com/jeromexiong/sm-crypto-x", package = "sm-core", branch = "main" }`），
+具体 commit 由 `Cargo.lock` 锁定（`sm-crypto-x` 的 `main` 分支现已包含 `sm-core`）。
+升级：`cargo update -p sm-core --git https://github.com/jeromexiong/sm-crypto-x`。
 
 **发布**：推 `v*` 标签即触发 8 平台构建 + 上传（`workflow_dispatch` 只构建、不发）。
 走 PyPI **Trusted Publishing（OIDC）**，仓库里**不需要任何 secret**，但目标站要先配好
@@ -148,4 +142,5 @@ python scripts/lint_test_asserts.py  # 断言不得依赖概率（CI 也在跑�
 
 ## 许可
 
-Apache-2.0。上游 GmSSL 与 `gmssl-rs` 同为 Apache-2.0。
+Apache-2.0。算法核心依赖 [`sm-core`](https://github.com/jeromexiong/sm-crypto-x)（MIT），
+其下使用 RustCrypto 组件（MIT OR Apache-2.0）。

@@ -17,8 +17,8 @@
 
 
 ``configure(sm2_public_key=...)`` 是**可选**的：旧签名 ``Sm2Cipher.decrypt(private_key,
-ciphertext)`` 不带公钥，库会在缺公钥时自行派生 ``d·G``。显式注入的好处是省掉那次 EC 乘法，
-并让 GmSSL 校验注入的公钥与私钥是否匹配（传错会直接报错）。
+ciphertext)`` 不带公钥；未 ``configure`` 时由 ``sm-core`` 从私钥派生公钥，注入公钥会校验
+匹配并省去派生（传错会直接报错）。
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ def _key_handle(
 ) -> _core.Sm2KeyHandle:
     """按 ``(私钥, 公钥)`` 缓存密钥句柄。
 
-    旧式静态方法没有实例可挂缓存，而 GmSSL 每次都要重新解析 PKCS#8（含一次校验公钥
-    是否匹配标量的 EC 乘法）——对「每条日志签一次」这种调用是纯浪费。
+    旧式静态方法没有实例可挂缓存；缓存后避免重复解析/校验——对「每条日志签一次」
+    这种调用是必要的。
     """
     return _core.Sm2KeyHandle(private_key, public_key)
 
@@ -69,7 +69,7 @@ class Sm2Cipher:
 
     @staticmethod
     def decrypt(private_key: str, ciphertext: bytes) -> bytes:
-        """解密；只给私钥即可（未 ``configure`` 时由库派生 ``d·G``，见模块文档）。"""
+        """解密；只给私钥即可（未 ``configure`` 时由 ``sm-core`` 派生公钥，见模块文档）。"""
         return _key_handle(private_key, _sm2_public_key).decrypt(ciphertext)
 
     @staticmethod

@@ -98,3 +98,28 @@ def test_gcm_rejects_wrong_tag_length() -> None:
 def test_rejects_wrong_key_length() -> None:
     with pytest.raises(ValueError):
         gmssl_fast.SM4(b"short")
+
+
+def _raw_ecb_encrypt_block(key: bytes, block: bytes) -> bytes:
+    """Zero-IV CBC 的首块 == ECB(block)，用于构造不含 PKCS7 填充的密文块。"""
+    blob = gmssl_fast.SM4(key, mode="cbc", iv=bytes(16)).encrypt(block)
+    return blob[16:32]
+
+
+def test_rejects_pkcs7_pad_byte_zero() -> None:
+    # sm-core 按 sm-crypto 0.5.9 宽松语义会接受末字节 0x00；绑定层必须严格拒绝
+    key = bytes(range(16))
+    ct = _raw_ecb_encrypt_block(key, b"A" * 15 + b"\x00")
+    with pytest.raises(gmssl_fast.GmsslValueError, match="PKCS7"):
+        gmssl_fast.SM4(key, mode="ecb").decrypt(ct)
+    with pytest.raises(gmssl_fast.GmsslValueError, match="PKCS7"):
+        gmssl_fast.SM4(key, mode="cbc", iv=bytes(16)).decrypt(bytes(16) + ct)
+
+
+def test_rejects_pkcs7_pad_exceeding_block() -> None:
+    key = bytes(range(16))
+    ct = _raw_ecb_encrypt_block(key, b"A" * 14 + b"\x11\x11")
+    with pytest.raises(gmssl_fast.GmsslValueError, match="PKCS7"):
+        gmssl_fast.SM4(key, mode="ecb").decrypt(ct)
+    with pytest.raises(gmssl_fast.GmsslValueError, match="PKCS7"):
+        gmssl_fast.SM4(key, mode="cbc", iv=bytes(16)).decrypt(bytes(16) + ct)

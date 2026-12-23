@@ -27,10 +27,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 环境自检（GmSSL 由 CMake 构建，缺 cmake 必须在这里就暴露）
+      - name: 环境自检（纯 Rust 构建，无 C 构建工具依赖）
         run: |
-          cmake --version
           cargo --version
+          rustc --version
           python --version
 
       - name: 安装构建与测试依赖
@@ -83,34 +83,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows（x86_64-pc-windows-msvc）之前构建不过，根因是上游链路在 MSVC 上的两处硬伤：
-        # ① GmSSL 的 api.h / socket.h / dylib.h 用 `#ifdef WIN32`，而 MSVC 只预定义 _WIN32。
-        #    CMake 的 Windows-MSVC 平台模块本会补 /DWIN32，但 cmake-rs 会自己覆盖
-        #    CMAKE_C_FLAGS / CMAKE_C_FLAGS_RELEASE 把它顶掉 → 代码走 POSIX 分支 → C1083
-        #    缺 dlfcn.h / netdb.h。（实测走环境变量传 CMAKE_C_FLAGS(_RELEASE) 都到不了 cl.exe。）
-        # ② GmSSL 的 CMakeLists.txt 硬编码 CMAKE_INSTALL_PREFIX="C:/Program Files/GmSSL"，
-        #    且 VS 是多配置生成器（库落在 lib/Release/），而 0.1.0 的 build.rs 只认 dst/lib。
-        # 上游 GmSSL/gmssl-rs@main 已修好这两点（cflag("-DWIN32") + 打补丁 CMakeLists +
-        # find_lib_dir），但**没有发版**：crates.io 上仍是修复前的 0.1.0。
-        # 因此通过 Cargo.toml 的 [patch.crates-io] 钉住一份回移了该修复的 0.1.0 副本：
-        #   https://github.com/jeromexiong/gmssl-rs-patched
-        # 它与 crates.io 只有 build.rs / pem_helpers.rs 两个文件不同，GmSSL 仍是 3.1.1 且源码随
-        # crate 一起分发（构建不需要下载 GmSSL、不需要 submodule）；rev 由 Cargo.lock + --locked 钉死。
+        # 纯 Rust 构建，无 C 构建工具依赖：所有腿（含 Windows MSVC 与 ARM）用同一套
+        # maturin 命令即可产出 abi3 轮子；每条原生 runner 都会装真轮子 + 跑完整 pytest
+        # 做运行期验证。rev 由 Cargo.lock + --locked 钉死。
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             manylinux: auto
-          # ARM Linux：曾在 x86_64 runner 上试过这腿（run 36247530045）——失败，原因是那里跑
-          # manylinux aarch64 容器需要 binfmt/qemu，而编排层没注册（Node 侧 ChildProcess 异常，
-          # 不是 GmSSL 编译问题：本机 podman 起原生 aarch64 容器已实测能建出轮子并跑通测试）。
-          # 仓库转为公开后 ARM runner 免费且规格更高（4C/16GB），于是改用 **原生** runner：
-          # 无需 qemu、构建更快，还能就地跑运行期验证。
+          # ARM Linux：曾尝试在 x86_64 runner 上用 manylinux aarch64 容器交叉构建，但需要
+          # binfmt/qemu 且编排层未注册。仓库转为公开后 ARM runner 免费且规格更高（4C/16GB），
+          # 于是改用 **原生** runner：无需 qemu、构建更快，还能就地跑运行期验证。
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             manylinux: auto
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
-            # Alpine / musl 容器场景：musllinux 容器能正常编译 GmSSL（实测通过 ✓）
+            # Alpine / musl 容器场景：纯 Rust 构建无 C 依赖，musllinux 容器可直接产出轮子
             manylinux: musllinux_1_2
           # ARM 上的 Alpine（树莓派 / ARM 容器）：同样走原生 ARM runner
           - target: aarch64-unknown-linux-musl
@@ -124,7 +112,7 @@ jobs:
             os: windows-latest
           # Windows ARM64（Snapdragon 笔记本 / Surface Pro X）：`windows-11-arm` 是 GitHub 托管的
           # **原生** ARM64 runner（公私有仓库都有），不需要 qemu，因此除了构建还能就地做
-          # 「装真轮子 + 跑 pytest」——正是 x64 腿因为 /FORCE:UNRESOLVED 必须补的那类运行期证据。
+          # 「装真轮子 + 跑 pytest」的运行期验证。
           # Python 侧：CPython ≥ 3.11 有官方 win-arm64 构建，轮子平台标签 win_arm64，PyPI/pip 都认。
           - target: aarch64-pc-windows-msvc
             os: windows-11-arm
@@ -143,12 +131,6 @@ jobs:
           # 免得把空值传进 action 的输入。
           manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release --locked --out dist
-          # manylinux 镜像应该自带 cmake（pypa/manylinux 的 issue 就在用容器内的 cmake），
-          # 但本机拉不到镜像、没能在真容器里验证 → 缺失就兜底安装；
-          # `cmake --version` 无条件执行，首跑日志会把真实版本变成确定事实。
-          before-script-linux: |
-            command -v cmake >/dev/null 2>&1 || python3 -m pip install cmake
-            cmake --version
 
       - name: 校验产物标签（PyPI 不接受裸 linux_*.whl）
         # glibc 腿必须落 manylinux*、musl 腿必须落 musllinux*，否则要到上传时才会被打回。
@@ -166,12 +148,10 @@ jobs:
       - name: 运行期验证（装真轮子 + 跑完整测试）
         # 只跑非 musl 腿：musllinux 轮子没法装在 glibc runner 上（见下面 musl 专用步骤）。
         if: matrix.manylinux != 'musllinux_1_2'
-        # 为什么每条腿都要做：Windows 两条腿用了 /FORCE:UNRESOLVED 放宽链接（crates.io 的
-        # gmssl-rs 0.1.1 声明了两个 GmSSL 3.2.0 才有的符号，详见 build.rs）—— 代价是「真缺符号」
-        # 不再在链接期报错 → 必须由**运行期证据**兜底。其余腿顺带做同一件事，证明
-        # 「轮子在这台原生机器上真的能 import、能算出正确 SM3」——构建成功 ≠ 可用。
-        # 所有腿都是原生 runner（含 ARM Linux / ARM Windows），不存在「交叉编译未验证」的缺口；
-        # snowland-smx 装不上也不影响（对拍用例会 importorskip 自动跳过）。
+        # 为什么每条腿都要做：纯 Rust 构建无 C 构建工具依赖，但「构建成功 ≠ 可用」——
+        # 每个原生 runner 都要装真轮子 + 跑完整 pytest，证明这台机器上真的能 import、
+        # 能算出正确 SM3，并验证打包本身。所有腿都是原生 runner（含 ARM Linux / ARM Windows），
+        # 不存在「交叉编译未验证」的缺口；snowland-smx 装不上也不影响（对拍用例会 importorskip）。
         #
         # ⚠️ shell 必须是 bash：Windows runner 默认是 pwsh，它不展开 `dist/*.whl`，
         # pip 会收到字面量 `*` 并报 `Invalid wheel filename (wrong number of parts): '*'`
