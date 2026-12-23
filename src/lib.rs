@@ -1,11 +1,11 @@
 //! gmssl-fast 的 Rust 核心（Python 模块名 `gmssl_fast._core`）。
 //!
-//! 本层**只做算法原语与参数转换**，算法实现全部来自 `gmssl-rs`（静态链接的 GmSSL 3.1.1）。
+//! 基于 `sm-core` 的国密原语绑定：本层**只做参数转换与既有契约保持**，
+//! 算法实现全部来自纯 Rust 的共享核心 `sm-core`。
 //! 面向使用者的友好 API 与 drop-in 门面在 `python/gmssl_fast/` 下用 Python 实现。
 
 mod errors;
 mod sm2;
-pub mod sm2_fmt;
 mod sm3;
 mod sm4;
 
